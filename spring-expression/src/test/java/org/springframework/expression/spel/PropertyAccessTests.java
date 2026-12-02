@@ -16,6 +16,7 @@
 
 package org.springframework.expression.spel;
 
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -38,6 +39,7 @@ import org.springframework.expression.spel.support.StandardEvaluationContext;
 import org.springframework.expression.spel.testresources.Inventor;
 import org.springframework.expression.spel.testresources.Person;
 import org.springframework.expression.spel.testresources.RecordPerson;
+import org.springframework.util.ClassUtils;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
@@ -187,12 +189,46 @@ public class PropertyAccessTests extends AbstractExpressionTests {
 		assertThat(expr.getValue(context, target)).isEqualTo("p2");
 
 		assertThatSpelEvaluationException()
+				.isThrownBy(() -> parser.parseExpression("nonexistent").getValue(context, target))
+				.extracting(SpelEvaluationException::getMessageCode).isEqualTo(SpelMessage.PROPERTY_OR_FIELD_NOT_READABLE);
+
+		Method getInvalid = ClassUtils.getMethod(Person.class, "getInvalid");
+		assertThat(getInvalid.getReturnType()).isEqualTo(void.class);
+		assertThatSpelEvaluationException()
+				.isThrownBy(() -> parser.parseExpression("invalid").getValue(context, target))
+				.extracting(SpelEvaluationException::getMessageCode).isEqualTo(SpelMessage.PROPERTY_OR_FIELD_NOT_READABLE);
+
+		assertThatSpelEvaluationException()
 				.isThrownBy(() -> parser.parseExpression("name='p3'").getValue(context, target))
 				.extracting(SpelEvaluationException::getMessageCode).isEqualTo(SpelMessage.NOT_ASSIGNABLE);
 
 		assertThatSpelEvaluationException()
 				.isThrownBy(() -> parser.parseExpression("['name']='p4'").getValue(context, target))
 				.extracting(SpelEvaluationException::getMessageCode).isEqualTo(SpelMessage.NOT_ASSIGNABLE);
+	}
+
+	@Test
+	void voidReturningMethodIsNotTreatedAsPropertyGetter() {
+		VoidAccessorTarget target = new VoidAccessorTarget();
+
+		// A void-returning method must never be selected as a property getter, since
+		// reading such a "property" would invoke the method purely for its side effects.
+		assertVoidMethodsAreNotReadable(SimpleEvaluationContext.forReadOnlyDataBinding().build(), target);
+		assertVoidMethodsAreNotReadable(new StandardEvaluationContext(), target);
+
+		assertThat(target.invocations).isEmpty();
+	}
+
+	private void assertVoidMethodsAreNotReadable(EvaluationContext context, VoidAccessorTarget target) {
+		// "get"-prefixed void method: getInvalid()
+		assertThatSpelEvaluationException()
+				.isThrownBy(() -> parser.parseExpression("invalid").getValue(context, target))
+				.extracting(SpelEvaluationException::getMessageCode).isEqualTo(SpelMessage.PROPERTY_OR_FIELD_NOT_READABLE);
+
+		// Record-style plain void method: shutdown()
+		assertThatSpelEvaluationException()
+				.isThrownBy(() -> parser.parseExpression("shutdown").getValue(context, target))
+				.extracting(SpelEvaluationException::getMessageCode).isEqualTo(SpelMessage.PROPERTY_OR_FIELD_NOT_READABLE);
 	}
 
 	@Test
@@ -287,6 +323,22 @@ public class PropertyAccessTests extends AbstractExpressionTests {
 
 	private ThrowableTypeAssert<SpelEvaluationException> assertThatSpelEvaluationException() {
 		return assertThatExceptionOfType(SpelEvaluationException.class);
+	}
+
+
+	// Records every invocation, so that a void-returning method being mistaken for a
+	// property getter can be detected via the side effect it would have triggered.
+	static class VoidAccessorTarget {
+
+		final List<String> invocations = new ArrayList<>();
+
+		public void getInvalid() {
+			this.invocations.add("getInvalid");
+		}
+
+		public void shutdown() {
+			this.invocations.add("shutdown");
+		}
 	}
 
 
